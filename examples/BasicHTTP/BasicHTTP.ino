@@ -7,8 +7,8 @@ const char* deviceToken = ""; // Set a unique random token of at least 32 charac
 
 constexpr uint8_t adcPin = 34; // ADC1 pin on the original ESP32.
 
-AiConnect tools;
-AiConnectHTTP http(tools);
+AiConnectMCP mcp;
+AiConnectHTTP http(mcp);
 
 String readAdc(JsonObjectConst) {
     return String(analogRead(adcPin));
@@ -19,7 +19,7 @@ void setup() {
     pinMode(adcPin, INPUT);
     analogReadResolution(12);
 
-    tools.add(
+    mcp.addTool(
         "read_adc",
         "Read the analog sensor input. Returns a raw ADC value from 0 to 4095.",
         readAdc
@@ -33,7 +33,7 @@ void loop() {
     static bool listening = false;
     static bool failed = false;
     if (!listening && !failed && WiFi.status() == WL_CONNECTED) {
-        listening = http.begin(deviceToken);
+        listening = http.start(deviceToken);
         failed = !listening;
         if (listening) {
             Serial.print("MCP endpoint: http://");
