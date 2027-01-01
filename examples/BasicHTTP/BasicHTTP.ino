@@ -1,14 +1,22 @@
 #include <AiConnectHTTP.h>
+#if defined(ESP8266)
+#include <ESP8266WiFi.h>
+#else
 #include <WiFi.h>
+#endif
 
 const char* wifiName = "YOUR_WIFI_NAME";
 const char* wifiPassword = "";
 const char* deviceToken = ""; // Set a unique random token of at least 32 characters.
 
+#if defined(ESP8266)
+constexpr uint8_t adcPin = A0;
+#else
 constexpr uint8_t adcPin = 34; // ADC1 pin on the original ESP32.
+#endif
 
-AiConnect tools;
-AiConnectHTTP http(tools);
+AiConnectMCP mcp;
+AiConnectHTTP ai_http(mcp);
 
 String readAdc(JsonObjectConst) {
     return String(analogRead(adcPin));
@@ -17,11 +25,13 @@ String readAdc(JsonObjectConst) {
 void setup() {
     Serial.begin(115200);
     pinMode(adcPin, INPUT);
+#if defined(ESP32)
     analogReadResolution(12);
+#endif
 
-    tools.add(
+    mcp.addTool(
         "read_adc",
-        "Read the analog sensor input. Returns a raw ADC value from 0 to 4095.",
+        "Read the raw analog sensor input.",
         readAdc
     );
 
@@ -33,7 +43,7 @@ void loop() {
     static bool listening = false;
     static bool failed = false;
     if (!listening && !failed && WiFi.status() == WL_CONNECTED) {
-        listening = http.begin(deviceToken);
+        listening = ai_http.start(deviceToken);
         failed = !listening;
         if (listening) {
             Serial.print("MCP endpoint: http://");
@@ -44,6 +54,6 @@ void loop() {
         }
     }
 
-    http.loop();
+    ai_http.loop();
     delay(2);
 }

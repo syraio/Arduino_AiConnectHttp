@@ -1,128 +1,109 @@
 # AiConnectHTTP
 
-Turn functions in an ESP32 sketch into tools that an MCP client can discover and call over Wi-Fi. For example, an AI assistant can ask the ESP32 to read an analog sensor. Connect your client directly to the board at `http://BOARD_IP/mcp`.
+AiConnectHTTP makes your [AiConnectMCP](https://github.com/syraio/Arduino_AiConnectMCP) tools available to an AI app on your local network through a supported MCP connection. It runs on ESP32 and ESP8266 boards. It can use Wi-Fi or a supported ESP32 Ethernet connection.
+
+Use it when your board and the AI app can reach each other on a trusted local network. You do not need a Syra account for this connection. For an internet-based AI service, such as ChatGPT or Claude, remote access may be needed.
+
+Find the [source code on GitHub](https://github.com/syraio/Arduino_AiConnectHttp) and learn more on [syraio.com](https://syraio.com/).
+
+## What you need
+
+- An ESP32 or ESP8266 and a local network connection. Use Wi-Fi, or Ethernet with a compatible ESP32 board.
+- Arduino IDE with the board package for your ESP32 or ESP8266 installed in Boards Manager.
+- ArduinoJson 7, AiConnectMCP and AiConnectHTTP.
+- An AI app that supports MCP over Streamable HTTP and an `Authorization` header.
 
 ## Install
 
-1. In Arduino IDE, install **esp32 by Espressif Systems** from Boards Manager and **ArduinoJson 7** from Library Manager. The examples were compiled with Arduino-ESP32 3.3.7.
-2. Choose **Sketch → Include Library → Add .ZIP Library**. Add the **AiConnectSerial** ZIP first, then the **AiConnectHTTP** ZIP. AiConnectSerial provides the shared tool registry.
-3. Select your ESP32 board and its upload port.
+1. In Arduino IDE, open **Sketch > Include Library > Manage Libraries** and install **ArduinoJson 7**.
+2. Download the AiConnectMCP and AiConnectHTTP ZIPs from their GitHub repositories. Use a release ZIP when available, or **Code > Download ZIP**.
+3. Select **Sketch > Include Library > Add .ZIP Library** and add each ZIP.
 
-## Example 1 · Read an analog sensor
+## Example: make a hello tool
 
-Open **File → Examples → AiConnectHTTP → BasicHTTP** or copy the sketch below into a new sketch. On an original ESP32, connect the sensor's analog output to GPIO 34 and its ground to ESP32 GND. For a different ESP32 board, set `adcPin` to a supported ADC1 pin. Check your board's ADC input range before connecting the sensor. [Espressif ADC guide](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/adc.html)
-
-Set your Wi-Fi credentials and a unique random `deviceToken` of at least 32 characters. Upload the sketch and open the Serial Monitor at **115200 baud** to find the MCP URL.
+Enter your Wi-Fi details and set `deviceToken` to a unique random string of at least 32 characters. Then upload this sketch:
 
 ```cpp
-#include <AiConnectHTTP.h>
+#if defined(ESP8266)
+#include <ESP8266WiFi.h>
+#else
 #include <WiFi.h>
+#endif
+#include <AiConnectHTTP.h>
 
 const char* wifiName = "YOUR_WIFI_NAME";
-const char* wifiPassword = "";
+const char* wifiPassword = "YOUR_WIFI_PASSWORD";
 const char* deviceToken = ""; // Set a unique random token of at least 32 characters.
 
-constexpr uint8_t adcPin = 34; // ADC1 pin on the original ESP32.
+AiConnectMCP mcp;
+AiConnectHTTP ai_http(mcp);
 
-AiConnect tools;
-AiConnectHTTP http(tools);
-
-String readAdc(JsonObjectConst) {
-    return String(analogRead(adcPin));
+String sayHello(JsonObjectConst) {
+    return "Hello from my board!";
 }
 
 void setup() {
     Serial.begin(115200);
-    pinMode(adcPin, INPUT);
-    analogReadResolution(12);
-
-    tools.add(
-        "read_adc",
-        "Read the analog sensor input. Returns a raw ADC value from 0 to 4095.",
-        readAdc
-    );
-
-    WiFi.mode(WIFI_STA);
     WiFi.begin(wifiName, wifiPassword);
+    while (WiFi.status() != WL_CONNECTED) delay(500);
+
+    mcp.addTool("hello", "Say hello", sayHello);
+
+    if (ai_http.start(deviceToken)) {
+        Serial.print("MCP address: http://");
+        Serial.print(WiFi.localIP());
+        Serial.println("/mcp");
+    } else {
+        Serial.println("Check the device token.");
+    }
 }
 
 void loop() {
-    static bool listening = false;
-    static bool failed = false;
-    if (!listening && !failed && WiFi.status() == WL_CONNECTED) {
-        listening = http.begin(deviceToken);
-        failed = !listening;
-        if (listening) {
-            Serial.print("MCP endpoint: http://");
-            Serial.print(WiFi.localIP());
-            Serial.println("/mcp");
-        } else {
-            Serial.println("Set a device token of at least 32 characters.");
-        }
-    }
-
-    http.loop();
-    delay(2);
+    ai_http.loop();
+    delay(1);
 }
 ```
 
-`read_adc` takes no arguments and returns a fresh raw reading from 0 to 4095. To report temperature in degrees from an analog temperature sensor, apply the calibration for that sensor.
+`mcp` stores the tools. `ai_http` makes those tools available on your local network. Call `ai_http.loop()` regularly to handle requests.
 
-## Connect an MCP client
+## Connect an AI assistant
 
-Add a server using **Streamable HTTP**. Use the URL printed by the ESP32 and set the request header `Authorization` to `Bearer YOUR_DEVICE_TOKEN`. Then ask your assistant “Read the analog sensor value.”
+1. Open **Serial Monitor** at **115200 baud** and copy the printed MCP address.
+2. Add it to your AI app as a **Streamable HTTP** MCP server.
+3. Set the request header `Authorization` to `Bearer YOUR_DEVICE_TOKEN`, replacing the placeholder with your token.
+4. Discover the tools and call `hello`. It returns `Hello from my board!`.
 
-## Example 2 · Add a tool with an argument
+The local endpoint uses unencrypted HTTP. Keep it on a trusted private network and keep the token secret. The token is separate from a Remote Access device key.
 
-To let the client check whether a reading has reached a threshold, add this callback above `setup()` in the ADC sketch.
+## Change the HTTP port
 
-```cpp
-String checkAdcThreshold(JsonObjectConst arguments) {
-    JsonVariantConst input = arguments["threshold"];
-    if (!input.is<int>()) {
-        return "Provide an integer threshold from 0 to 4095.";
-    }
-
-    const int threshold = input.as<int>();
-    if (threshold < 0 || threshold > 4095) {
-        return "Provide an integer threshold from 0 to 4095.";
-    }
-
-    const int reading = analogRead(adcPin);
-    return String(reading) + (reading >= threshold
-        ? " (at or above threshold)"
-        : " (below threshold)");
-}
-```
-
-Register it in `setup()`, alongside `read_adc`. The schema tells the client which arguments to send. The callback validates the supplied value.
+AiConnectHTTP uses port **80** by default. To use another port, pass it when you create the object:
 
 ```cpp
-tools.add(
-    "check_adc_threshold",
-    "Read the sensor and compare it with a raw ADC threshold.",
-    checkAdcThreshold,
-    R"({"type":"object","properties":{"threshold":{"type":"integer","minimum":0,"maximum":4095}},"required":["threshold"]})"
-);
+AiConnectMCP mcp;
+AiConnectHTTP ai_http(mcp, 8080);
 ```
 
-After uploading, call the new tool with `{"threshold": 2000}` or ask your AI client “Is the sensor reading at least 2000?”
+For port 8080, connect your AI app to `http://BOARD_IP:8080/mcp`, replacing `BOARD_IP` with the board's IP address. If you use the example above, update the address printed by `Serial.println` to include `:8080` too.
+## More examples
 
-## Configuration and troubleshooting
+Open **File > Examples > AiConnectHTTP > BasicHTTP** to read an analog input over Wi-Fi, or **EthernetHTTP** for an ESP32 Ethernet example. Check the ADC pin and voltage range for your board.
 
-- **Port** defaults to 80. Use `AiConnectHTTP http(tools, 8080);` for a custom port and connect to `http://BOARD_IP:8080/mcp`.
-- **Wi-Fi and HTTP** use plain HTTP on a trusted private network. Clients need to reach the board over the network. Browser requests with an `Origin` header are rejected. The board returns JSON and uses stateless Streamable HTTP, with no SSE stream.
-- **Serial alongside HTTP** can use the same registry. Call `tools.begin(Serial)` after opening the stream, and call both `tools.loop()` and `http.loop()` in the Arduino loop. Send debug output to a different channel so the MCP serial stream carries only JSON-RPC.
-- **No URL in Serial Monitor** usually means the ESP32 has yet to join Wi-Fi or the token is shorter than 32 characters. Check the sketch settings and the monitor baud rate.
-- **HTTP 401** means the request needs the exact bearer token from the sketch. **HTTP 405** with valid credentials means the endpoint expects a POST with a JSON-RPC message.
+Updating an older sketch? Follow the [migration guide](MIGRATION.md).
 
-## Supported boards
+## Cloud AI apps
 
-Use **esp32 by Espressif Systems**, version **3.3.7**, in Arduino IDE. For the ADC example, set `adcPin` to the value in the last column.
+Claude's remote connectors and ChatGPT connect through the internet. A private local address such as `http://192.168.1.50/mcp` is not directly reachable from them. For internet access, see [AiConnectRemote](https://github.com/syraio/Arduino_AiConnectRemote). The local HTTP endpoint requires its own token and is intended for a trusted private network.
 
-| Board | Arduino IDE board selection | `adcPin` |
-| --- | --- | --- |
-| [ESP32-DevKitC V4](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32/esp32-devkitc/user_guide.html) and common ESP32-WROOM-32 dev boards | ESP32 Dev Module | `34` (GPIO 34) |
-| [Arduino Nano ESP32](https://docs.arduino.cc/hardware/nano-esp32/) | Arduino Nano ESP32, under the Espressif board package | `A0` |
-| [ESP32-S3-DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/index.html) | ESP32S3 Dev Module | `4` (GPIO 4) |
-| [ESP32-C3-DevKitM-1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c3/esp32-c3-devkitm-1/user_guide.html) | ESP32C3 Dev Module | `4` (GPIO 4) |
+## AI app setup guides
+
+- [Claude: custom remote connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
+- [ChatGPT: connect custom MCP servers](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
+- [VS Code and GitHub Copilot: add MCP servers](https://code.visualstudio.com/docs/agent-customization/mcp-servers)
+- [Gemini CLI: configure MCP servers](https://geminicli.com/docs/tools/mcp-server/)
+
+## References
+
+- [AiConnectHTTP source on GitHub](https://github.com/syraio/Arduino_AiConnectHttp)
+- [AiConnectMCP core](https://github.com/syraio/Arduino_AiConnectMCP)
+- [AI Connect website](https://syraio.com/ai-connect/) ? [Syra Technology](https://syraio.com/)
